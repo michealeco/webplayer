@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import crypto from 'node:crypto';
 
 const VERCEL_MAX_CHUNK_BYTES = 2 * 1024 * 1024;
 
@@ -16,6 +17,29 @@ function capRangeHeader(
   const maxEnd = start + maxChunkBytes - 1;
   const end = rawEnd !== undefined ? Math.min(rawEnd, maxEnd) : maxEnd;
   return `bytes=${start}-${Math.max(start, end)}`;
+}
+
+function unsealAuthHeader(sealed: string): string | null {
+  const secret = process.env.PROXY_SECRET || '';
+  if (!secret) return null;
+
+  const key = crypto.createHash('sha256').update(secret).digest();
+
+  try {
+    const parts = sealed.split('.');
+    if (parts.length !== 4 || parts[0] !== 'v1') return null;
+
+    const iv = Buffer.from(parts[1], 'base64url');
+    const encrypted = Buffer.from(parts[2], 'base64url');
+    const tag = Buffer.from(parts[3], 'base64url');
+
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
 }
 
 export default async function handler(
@@ -46,9 +70,10 @@ export default async function handler(
 
   // Handle sealed authKey for Nextcloud
   if (authKey) {
-    // In a real deployment, you'd unseal the authKey here
-    // For now, pass through if it's a raw Basic auth
-    if (authKey.startsWith('Basic ')) {
+    const unsealed = unsealAuthHeader(authKey);
+    if (unsealed) {
+      headers.Authorization = unsealed;
+    } else if (authKey.startsWith('Basic ')) {
       headers.Authorization = authKey;
     }
   }
@@ -86,6 +111,11 @@ export default async function handler(
       const v = upstream.headers.get(h);
       if (v) res.setHeader(h, v);
     }
+
+    // Add CORS headers for browser playback
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Authorization');
 
     res.statusCode = upstream.status;
 
