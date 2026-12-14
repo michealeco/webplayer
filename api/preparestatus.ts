@@ -1,9 +1,18 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { handlePrepareStatusRequest } from '../server/audioFix.ts';
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(body));
+}
 
 export default function handler(
-  req: IncomingMessage,
+  _req: IncomingMessage,
   res: ServerResponse,
 ): void {
-  handlePrepareStatusRequest(req, res);
+  sendJson(res, 501, {
+    ok: false,
+    error: 'Audio conversion not available on Vercel',
+  });
 }

@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { handleCacheStreamRequest } from '../server/audioFix.ts';
 
-export default async function handler(
-  req: IncomingMessage,
+export default function handler(
+  _req: IncomingMessage,
   res: ServerResponse,
-): Promise<void> {
-  await handleCacheStreamRequest(req, res);
+): void {
+  res.statusCode = 501;
+  res.end('Cached streaming not available on Vercel');
 }
