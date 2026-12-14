@@ -16,6 +16,9 @@ import {
   streamFileWithRanges,
 } from './localfiles.ts';
 
+// Vercel serverless detection
+const isVercel = Boolean(process.env.VERCEL);
+
 type JobStatus = 'queued' | 'running' | 'done' | 'error';
 
 interface AudioFixJob {
@@ -276,6 +279,10 @@ export async function handleProbeRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
+  if (isVercel) {
+    sendJson(res, 501, { ok: false, error: 'Media probing not available on Vercel (ffmpeg not installed)' });
+    return;
+  }
   if (req.method !== 'GET') {
     sendJson(res, 405, { ok: false, error: 'Method not allowed' });
     return;
@@ -323,6 +330,10 @@ export async function handlePrepareRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
+  if (isVercel) {
+    sendJson(res, 501, { ok: false, error: 'Audio conversion not available on Vercel (ffmpeg not installed)' });
+    return;
+  }
   if (req.method !== 'GET' && req.method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'Method not allowed' });
     return;
@@ -364,6 +375,10 @@ export function handlePrepareStatusRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
+  if (isVercel) {
+    sendJson(res, 501, { ok: false, error: 'Audio conversion not available on Vercel' });
+    return;
+  }
   const requestUrl = new URL(req.url || '/', 'http://localhost');
   const id = requestUrl.searchParams.get('id') ?? '';
   const job = jobs.get(id);
@@ -382,6 +397,11 @@ export async function handleCacheStreamRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
+  if (isVercel) {
+    res.statusCode = 501;
+    res.end('Cached streaming not available on Vercel');
+    return;
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.statusCode = 405;
     res.end('Method not allowed');

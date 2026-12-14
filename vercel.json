@@ -3,7 +3,40 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/**/*.ts": {
+      "maxDuration": 30
+    }
+  },
   "rewrites": [
+    {
+      "source": "/api/config",
+      "destination": "/api/config"
+    },
+    {
+      "source": "/api/nextcloud",
+      "destination": "/api/nextcloud"
+    },
+    {
+      "source": "/api/stream",
+      "destination": "/api/stream"
+    },
+    {
+      "source": "/api/mediaprobe",
+      "destination": "/api/mediaprobe"
+    },
+    {
+      "source": "/api/prepare",
+      "destination": "/api/prepare"
+    },
+    {
+      "source": "/api/preparestatus",
+      "destination": "/api/preparestatus"
+    },
+    {
+      "source": "/api/cachestream",
+      "destination": "/api/cachestream"
+    },
     {
       "source": "/((?!api/).*)",
       "destination": "/index.html"

@@ -4,58 +4,26 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
+// Vercel serverless detection
+const isVercel = Boolean(process.env.VERCEL);
+
+/** Audio/video file extensions */
 const MEDIA_EXTENSIONS = new Set([
-  'mp4',
-  'm4v',
-  'webm',
-  'mkv',
-  'mov',
-  'avi',
-  'ogv',
-  'mp3',
-  'wav',
-  'ogg',
-  'oga',
-  'opus',
-  'flac',
-  'aac',
-  'm4a',
-  'weba',
-  'm3u8',
-  'ts',
+  'mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'ogv',
+  'mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'aac', 'm4a', 'weba',
+  'm3u8', 'ts',
 ]);
 
 const AUDIO_EXTENSIONS = new Set([
-  'mp3',
-  'wav',
-  'ogg',
-  'oga',
-  'opus',
-  'flac',
-  'aac',
-  'm4a',
-  'weba',
+  'mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'aac', 'm4a', 'weba',
 ]);
 
 const CONTENT_TYPES: Record<string, string> = {
-  mp4: 'video/mp4',
-  m4v: 'video/mp4',
-  webm: 'video/webm',
-  mkv: 'video/x-matroska',
-  mov: 'video/quicktime',
-  avi: 'video/x-msvideo',
-  ogv: 'video/ogg',
-  ts: 'video/mp2t',
-  m3u8: 'application/vnd.apple.mpegurl',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  ogg: 'audio/ogg',
-  oga: 'audio/ogg',
-  opus: 'audio/ogg',
-  flac: 'audio/flac',
-  aac: 'audio/aac',
-  m4a: 'audio/mp4',
-  weba: 'audio/webm',
+  mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm',
+  mkv: 'video/x-matroska', mov: 'video/quicktime', avi: 'video/x-msvideo',
+  ogv: 'video/ogg', ts: 'video/mp2t', m3u8: 'application/vnd.apple.mpegurl',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg',
+  opus: 'audio/ogg', flac: 'audio/flac', aac: 'audio/aac', m4a: 'audio/mp4', weba: 'audio/webm',
 };
 
 export interface LocalEntry {
@@ -84,16 +52,10 @@ function getExtension(name: string): string {
 }
 
 export function getLocalMediaRoot(): string | null {
+  if (isVercel) return null;
   const configured = process.env.LOCAL_MEDIA_ROOT?.trim();
   const root = configured || 'D:\\nextcloudfiles';
   return existsSync(root) ? path.resolve(root) : null;
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.end(JSON.stringify(body));
 }
 
 function isInside(root: string, target: string): boolean {
@@ -101,33 +63,22 @@ function isInside(root: string, target: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-/**
- * Resolves a browser-supplied relative path to an absolute one inside the
- * configured root, following symlinks to make sure the real target stays inside.
- */
-async function resolveWithinRoot(
-  root: string,
-  requested: string,
-): Promise<{ absolute: string; relative: string }> {
+async function resolveWithinRoot(root: string, requested: string): Promise<{ absolute: string; relative: string }> {
   const segments = requested
     .split(/[\\/]/)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0);
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 
-  for (const segment of segments) {
-    if (segment === '.' || segment === '..') {
-      throw new Error('Invalid path');
-    }
+  for (const seg of segments) {
+    if (seg === '.' || seg === '..') throw new Error('Invalid path');
   }
 
   const absolute = path.resolve(root, ...segments);
-  if (!isInside(root, absolute)) throw new Error('Path outside of the media root');
+  if (!isInside(root, absolute)) throw new Error('Path outside media root');
 
   const realRoot = await fs.realpath(root);
   const realTarget = await fs.realpath(absolute);
-  if (!isInside(realRoot, realTarget)) {
-    throw new Error('Path escapes the media root');
-  }
+  if (!isInside(realRoot, realTarget)) throw new Error('Path escapes media root');
 
   return { absolute: realTarget, relative: segments.join('/') };
 }
@@ -142,6 +93,10 @@ export async function handleLocalBrowseRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
+  if (isVercel) {
+    sendJson(res, 501, { ok: false, error: 'Local file browsing not available on Vercel' });
+    return;
+  }
   if (req.method !== 'GET') {
     sendJson(res, 405, { ok: false, error: 'Method not allowed' });
     return;
@@ -149,11 +104,7 @@ export async function handleLocalBrowseRequest(
 
   const root = getLocalMediaRoot();
   if (!root) {
-    sendJson(res, 400, {
-      ok: false,
-      error:
-        'Local media folder not found. Set LOCAL_MEDIA_ROOT in .env to a folder that exists.',
-    });
+    sendJson(res, 400, { ok: false, error: 'Local media folder not configured' });
     return;
   }
 
@@ -172,8 +123,6 @@ export async function handleLocalBrowseRequest(
     dirents = await fs.readdir(resolved.absolute, { withFileTypes: true });
   } catch {
     if (resolved.relative) {
-      // Requested subfolder is missing (e.g. a not-yet-created "Movies"):
-      // fall back to the root folder instead of failing.
       try {
         resolved = await resolveWithinRoot(root, '');
         effectiveRelative = '';
@@ -198,13 +147,7 @@ export async function handleLocalBrowseRequest(
       : dirent.name;
 
     if (dirent.isDirectory()) {
-      entries.push({
-        name: dirent.name,
-        path: childPath,
-        url: '',
-        isDir: true,
-        kind: null,
-      });
+      entries.push({ name: dirent.name, path: childPath, url: '', isDir: true, kind: null });
       continue;
     }
 
@@ -269,12 +212,17 @@ function parseRange(
   return { start, end: Math.min(end, size - 1) };
 }
 
-/** Serves an on-disk file over HTTP with byte-range support. */
 export async function streamFileWithRanges(
   req: IncomingMessage,
   res: ServerResponse,
   absolutePath: string,
 ): Promise<void> {
+  if (isVercel) {
+    res.statusCode = 501;
+    res.end('Local file streaming not available on Vercel');
+    return;
+  }
+
   let stats: Stats;
   try {
     stats = await fs.stat(absolutePath);
@@ -309,13 +257,8 @@ export async function streamFileWithRanges(
   if (!range) {
     res.statusCode = 200;
     res.setHeader('Content-Length', String(stats.size));
-    if (req.method === 'HEAD') {
-      res.end();
-      return;
-    }
-    await pipeline(createReadStream(absolutePath), res).catch(() => {
-      if (!res.writableEnded) res.end();
-    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    await pipeline(createReadStream(absolutePath), res).catch(() => { if (!res.writableEnded) res.end(); });
     return;
   }
 
@@ -323,23 +266,21 @@ export async function streamFileWithRanges(
   res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${stats.size}`);
   res.setHeader('Content-Length', String(range.end - range.start + 1));
 
-  if (req.method === 'HEAD') {
-    res.end();
-    return;
-  }
+  if (req.method === 'HEAD') { res.end(); return; }
 
-  await pipeline(
-    createReadStream(absolutePath, { start: range.start, end: range.end }),
-    res,
-  ).catch(() => {
-    if (!res.writableEnded) res.end();
-  });
+  await pipeline(createReadStream(absolutePath, { start: range.start, end: range.end }), res)
+    .catch(() => { if (!res.writableEnded) res.end(); });
 }
 
 export async function handleLocalStreamRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
+  if (isVercel) {
+    res.statusCode = 501;
+    res.end('Local file streaming not available on Vercel');
+    return;
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.statusCode = 405;
     res.end('Method not allowed');
@@ -366,10 +307,8 @@ export async function handleLocalStreamRequest(
   await streamFileWithRanges(req, res, resolved.absolute);
 }
 
-/** Resolves a request path to an absolute file inside the media root. */
-export async function resolveLocalMediaPath(
-  relativePath: string,
-): Promise<string | null> {
+export async function resolveLocalMediaPath(relativePath: string): Promise<string | null> {
+  if (isVercel) return null;
   const root = getLocalMediaRoot();
   if (!root) return null;
   try {
@@ -378,4 +317,11 @@ export async function resolveLocalMediaPath(
   } catch {
     return null;
   }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(body));
 }
