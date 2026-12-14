@@ -78,9 +78,10 @@ export default async function handler(
     }
   }
 
-  // Forward Range header with Vercel chunk limit
-  if (req.headers.range) {
-    headers.Range = capRangeHeader(req.headers.range);
+  const rangeHeader = req.headers.range ? capRangeHeader(req.headers.range) : undefined;
+
+  if (rangeHeader) {
+    headers.Range = rangeHeader;
   }
 
   try {
@@ -90,57 +91,79 @@ export default async function handler(
       redirect: 'follow',
     });
 
+    // If range request fails, fall back to full request
+    if (rangeHeader && (upstream.status === 416 || upstream.status >= 500)) {
+      // Retry without range
+      delete headers.Range;
+      const fallback = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        redirect: 'follow',
+      });
+      if (fallback.ok || fallback.status === 206) {
+        // Stream from beginning
+        return streamResponse(fallback, res, req);
+      }
+    }
+
     if (!upstream.ok && upstream.status !== 206) {
       res.statusCode = upstream.status;
       res.end(`Upstream error: ${upstream.statusText}`);
       return;
     }
 
-    // Copy response headers
-    const copyHeaders = [
-      'content-type',
-      'content-length',
-      'content-range',
-      'accept-ranges',
-      'cache-control',
-      'last-modified',
-      'etag',
-    ];
-
-    for (const h of copyHeaders) {
-      const v = upstream.headers.get(h);
-      if (v) res.setHeader(h, v);
-    }
-
-    // Add CORS headers for browser playback
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Range, Authorization');
-
-    res.statusCode = upstream.status;
-
-    if (req.method === 'HEAD') {
-      res.end();
-      return;
-    }
-
-    // Stream the response body
-    const reader = upstream.body?.getReader();
-    if (!reader) {
-      res.end();
-      return;
-    }
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      res.write(value);
-    }
-    res.end();
+    return streamResponse(upstream, res, req);
   } catch (error) {
     if (!res.writableEnded) {
       res.statusCode = 502;
       res.end('Proxy error');
     }
   }
+}
+
+async function streamResponse(
+  upstream: Response,
+  res: ServerResponse,
+  _req: IncomingMessage,
+): Promise<void> {
+  const copyHeaders = [
+    'content-type',
+    'content-length',
+    'content-range',
+    'accept-ranges',
+    'cache-control',
+    'last-modified',
+    'etag',
+  ];
+
+  for (const h of copyHeaders) {
+    const v = upstream.headers.get(h);
+    if (v) res.setHeader(h, v);
+  }
+
+  // Add CORS headers for browser playback
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Range, Authorization');
+
+  res.statusCode = upstream.status;
+
+  if (_req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+
+  // Stream the response body
+  const reader = upstream.body?.getReader();
+  if (!reader) {
+    res.end();
+    return;
+  }
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    res.write(value);
+  }
+  res.end();
 }
